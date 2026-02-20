@@ -193,7 +193,7 @@ jobs:
 
       - name: Download analysis report
         if: steps.changes.outputs.has_changes == 'true' && steps.tests.outputs.tests_pass != 'false'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: refactoring-report
           path: reports/
@@ -263,7 +263,7 @@ jobs:
     if: github.event.inputs.dry_run == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: refactoring-report
           path: reports/
