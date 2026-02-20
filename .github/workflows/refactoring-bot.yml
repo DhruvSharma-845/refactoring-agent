@@ -200,7 +200,7 @@ jobs:
 
       - name: Open Pull Request
         if: steps.changes.outputs.has_changes == 'true' && steps.tests.outputs.tests_pass != 'false'
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         with:
           script: |
             const fs = require('fs');
@@ -268,7 +268,7 @@ jobs:
           name: refactoring-report
           path: reports/
       - name: Create summary issue
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         with:
           script: |
             const fs = require('fs');
