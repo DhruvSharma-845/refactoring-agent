@@ -1,0 +1,14 @@
+{
+  "recommendations": [
+    "github.copilot",
+    "github.copilot-chat",
+    "dbaeumer.vscode-eslint",
+    "charliermarsh.ruff",
+    "sonarsource.sonarlint-vscode",
+    "shengchen.vscode-checkstyle",
+    "esbenp.prettier-vscode",
+    "ms-python.python",
+    "vscjava.vscode-java-pack",
+    "streetsidesoftware.code-spell-checker"
+  ]
+}

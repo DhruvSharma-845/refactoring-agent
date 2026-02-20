@@ -1,0 +1,74 @@
+# ──────────────────────────────────────────────────────────────
+# Refactoring Agent — Dependabot Configuration
+# Automatically opens PRs for dependency updates across all
+# package ecosystems used in the project.
+# ──────────────────────────────────────────────────────────────
+version: 2
+
+updates:
+  # npm (TypeScript / JavaScript)
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "tuesday"
+    open-pull-requests-limit: 10
+    reviewers:
+      - "your-team-slug"  # TODO: Replace with your team's GitHub slug
+    labels:
+      - "dependencies"
+      - "automated"
+    commit-message:
+      prefix: "deps"
+      include: "scope"
+    # Group minor/patch updates to reduce PR noise
+    groups:
+      dev-dependencies:
+        dependency-type: "development"
+        update-types: ["minor", "patch"]
+      production-minor:
+        dependency-type: "production"
+        update-types: ["minor", "patch"]
+
+  # pip (Python)
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "tuesday"
+    open-pull-requests-limit: 10
+    reviewers:
+      - "your-team-slug"  # TODO: Replace with your team's GitHub slug
+    labels:
+      - "dependencies"
+      - "automated"
+    commit-message:
+      prefix: "deps"
+
+  # Maven (Java)
+  - package-ecosystem: "maven"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "tuesday"
+    open-pull-requests-limit: 10
+    reviewers:
+      - "your-team-slug"  # TODO: Replace with your team's GitHub slug
+    labels:
+      - "dependencies"
+      - "automated"
+    commit-message:
+      prefix: "deps"
+
+  # GitHub Actions
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "tuesday"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "ci"
+    commit-message:
+      prefix: "ci"

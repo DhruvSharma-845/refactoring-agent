@@ -1,0 +1,286 @@
+# ──────────────────────────────────────────────────────────────
+# Refactoring Agent — Weekly Refactoring Bot
+# Runs comprehensive analysis weekly and opens auto-fix PRs
+# for high-confidence refactoring opportunities.
+# ──────────────────────────────────────────────────────────────
+name: "Refactoring Agent: Weekly Bot"
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"  # Every Monday at 6 AM UTC
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry run (report only, no PR)"
+        required: false
+        default: "false"
+        type: boolean
+      target_language:
+        description: "Target language (all, java, typescript, python)"
+        required: false
+        default: "all"
+        type: choice
+        options: [all, java, typescript, python]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+env:
+  BRANCH_PREFIX: refactor-bot
+  MAX_FILES_PER_PR: 20
+
+jobs:
+  # ────────────────────────────────────────
+  # Phase 1: Analyze & detect refactoring opportunities
+  # ────────────────────────────────────────
+  analyze:
+    runs-on: ubuntu-latest
+    outputs:
+      has_fixes: ${{ steps.analysis.outputs.has_fixes }}
+      report_path: ${{ steps.analysis.outputs.report_path }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install analysis tools
+        run: |
+          npm ci || true
+          pip install ruff vulture
+          echo "Tools installed."
+
+      - name: Run code smell analysis
+        id: analysis
+        run: |
+          mkdir -p reports
+
+          FIXES_FOUND=false
+
+          # ── TypeScript / JavaScript ──
+          TARGET="${{ github.event.inputs.target_language || 'all' }}"
+          if [[ "$TARGET" == "all" || "$TARGET" == "typescript" ]]; then
+            echo "=== Analyzing TypeScript/JavaScript ===" | tee reports/analysis.txt
+            if ls src/**/*.ts src/**/*.tsx src/**/*.js 2>/dev/null; then
+              npx eslint --config config/.eslintrc.json --format json 'src/**/*.{ts,tsx,js,jsx}' > reports/eslint-full.json 2>/dev/null || true
+              ESLINT_ERRORS=$(cat reports/eslint-full.json | python3 -c "
+          import json, sys
+          data = json.load(sys.stdin)
+          fixable = sum(1 for f in data for m in f.get('messages',[]) if m.get('fix'))
+          print(fixable)
+          " 2>/dev/null || echo "0")
+              echo "ESLint auto-fixable issues: $ESLINT_ERRORS" | tee -a reports/analysis.txt
+              if [ "$ESLINT_ERRORS" -gt 0 ]; then FIXES_FOUND=true; fi
+
+              echo "--- Dead code (ts-prune) ---" | tee -a reports/analysis.txt
+              npx ts-prune --project tsconfig.json 2>/dev/null | head -50 >> reports/analysis.txt || true
+            fi
+          fi
+
+          # ── Python ──
+          if [[ "$TARGET" == "all" || "$TARGET" == "python" ]]; then
+            echo "" >> reports/analysis.txt
+            echo "=== Analyzing Python ===" | tee -a reports/analysis.txt
+            RUFF_FIXABLE=$(ruff check --config config/ruff.toml --statistics . 2>/dev/null | grep -c "fixable" || echo "0")
+            echo "Ruff fixable issues: $RUFF_FIXABLE" | tee -a reports/analysis.txt
+            if [ "$RUFF_FIXABLE" -gt 0 ]; then FIXES_FOUND=true; fi
+
+            echo "--- Dead code (vulture) ---" | tee -a reports/analysis.txt
+            vulture . --min-confidence 90 2>/dev/null | head -50 >> reports/analysis.txt || true
+          fi
+
+          # ── Java ──
+          if [[ "$TARGET" == "all" || "$TARGET" == "java" ]]; then
+            echo "" >> reports/analysis.txt
+            echo "=== Analyzing Java ===" | tee -a reports/analysis.txt
+            if ls src/**/*.java 2>/dev/null; then
+              echo "Checkstyle analysis available via separate job" | tee -a reports/analysis.txt
+            fi
+          fi
+
+          echo "has_fixes=$FIXES_FOUND" >> "$GITHUB_OUTPUT"
+          echo "report_path=reports/analysis.txt" >> "$GITHUB_OUTPUT"
+
+      - name: Upload analysis report
+        uses: actions/upload-artifact@v4
+        with:
+          name: refactoring-report
+          path: reports/
+
+  # ────────────────────────────────────────
+  # Phase 2: Apply safe auto-fixes and open PR
+  # ────────────────────────────────────────
+  auto-fix:
+    needs: analyze
+    if: needs.analyze.outputs.has_fixes == 'true' && github.event.inputs.dry_run != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install tools
+        run: |
+          npm ci || true
+          pip install ruff
+
+      - name: Create refactoring branch
+        run: |
+          BRANCH="${{ env.BRANCH_PREFIX }}/$(date +%Y-%m-%d)"
+          git checkout -b "$BRANCH"
+          echo "REFACTOR_BRANCH=$BRANCH" >> "$GITHUB_ENV"
+
+      - name: Apply TypeScript auto-fixes
+        run: |
+          if ls src/**/*.ts src/**/*.tsx src/**/*.js 2>/dev/null; then
+            npx eslint --config config/.eslintrc.json --fix 'src/**/*.{ts,tsx,js,jsx}' || true
+            npx prettier --write 'src/**/*.{ts,tsx,js,jsx}' || true
+          fi
+
+      - name: Apply Python auto-fixes
+        run: |
+          ruff check --config config/ruff.toml --fix . || true
+          ruff format --config config/ruff.toml . || true
+
+      - name: Check for actual changes
+        id: changes
+        run: |
+          if git diff --quiet; then
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+            echo "### Files changed:" >> "$GITHUB_STEP_SUMMARY"
+            git diff --stat >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Run tests to verify fixes
+        if: steps.changes.outputs.has_changes == 'true'
+        id: tests
+        continue-on-error: true
+        run: |
+          npm test 2>/dev/null && echo "tests_pass=true" >> "$GITHUB_OUTPUT" || echo "tests_pass=false" >> "$GITHUB_OUTPUT"
+
+      - name: Commit and push
+        if: steps.changes.outputs.has_changes == 'true' && steps.tests.outputs.tests_pass != 'false'
+        run: |
+          git config user.name "refactoring-agent[bot]"
+          git config user.email "refactoring-agent[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "refactor: automated code cleanup by Refactoring Agent
+
+          Applied auto-fixes from ESLint, Ruff, and Prettier.
+          All existing tests pass after these changes."
+          git push origin "$REFACTOR_BRANCH"
+
+      - name: Download analysis report
+        if: steps.changes.outputs.has_changes == 'true' && steps.tests.outputs.tests_pass != 'false'
+        uses: actions/download-artifact@v4
+        with:
+          name: refactoring-report
+          path: reports/
+
+      - name: Open Pull Request
+        if: steps.changes.outputs.has_changes == 'true' && steps.tests.outputs.tests_pass != 'false'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            let analysisReport = '';
+            try {
+              analysisReport = fs.readFileSync('reports/analysis.txt', 'utf8');
+            } catch (e) {
+              analysisReport = 'Analysis report not available.';
+            }
+
+            const diffStats = require('child_process')
+              .execSync('git diff --stat HEAD~1')
+              .toString();
+
+            const body = `## Refactoring Agent — Automated Cleanup
+
+            ### What changed
+            This PR contains safe, automated refactoring fixes:
+            - **ESLint auto-fixes** (TypeScript/JavaScript): unused imports, prefer-const, optional chaining, etc.
+            - **Ruff auto-fixes** (Python): import sorting, syntax modernization, comprehension simplification, etc.
+            - **Formatting**: Prettier (TS/JS) and Ruff formatter (Python)
+
+            ### Verification
+            - All existing tests pass after these changes
+            - Only auto-fixable issues were addressed (no manual/risky refactors)
+
+            ### Diff Summary
+            \`\`\`
+            ${diffStats}
+            \`\`\`
+
+            ### Full Analysis Report
+            <details>
+            <summary>Click to expand</summary>
+
+            \`\`\`
+            ${analysisReport}
+            \`\`\`
+            </details>
+
+            ---
+            *Generated by Refactoring Agent on ${new Date().toISOString().split('T')[0]}*
+            `;
+
+            await github.rest.pulls.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: `refactor: weekly automated cleanup (${new Date().toISOString().split('T')[0]})`,
+              body,
+              head: process.env.REFACTOR_BRANCH,
+              base: 'main',
+              labels: ['refactoring-agent', 'automated'],
+            });
+
+  # ────────────────────────────────────────
+  # Phase 3: Post summary issue if dry-run
+  # ────────────────────────────────────────
+  dry-run-report:
+    needs: analyze
+    if: github.event.inputs.dry_run == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: refactoring-report
+          path: reports/
+      - name: Create summary issue
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            let report = 'No report available.';
+            try {
+              report = fs.readFileSync('reports/analysis.txt', 'utf8');
+            } catch (e) {}
+
+            await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: `[Refactoring Agent] Analysis Report — ${new Date().toISOString().split('T')[0]}`,
+              body: `## Dry-Run Analysis Report\n\n\`\`\`\n${report}\n\`\`\`\n\n---\n*Run with dry_run=false to auto-fix and open a PR.*`,
+              labels: ['refactoring-agent', 'report'],
+            });

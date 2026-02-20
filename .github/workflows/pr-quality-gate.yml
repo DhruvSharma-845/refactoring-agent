@@ -1,0 +1,205 @@
+# ──────────────────────────────────────────────────────────────
+# Refactoring Agent — PR Quality Gate
+# Runs static analysis on every PR to catch code smells,
+# complexity violations, and style issues before human review.
+# ──────────────────────────────────────────────────────────────
+name: "Refactoring Agent: PR Quality Gate"
+
+on:
+  pull_request:
+    branches: [main, develop]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: pr-quality-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  # ────────────────────────────────────────
+  # Detect which languages are in the diff
+  # ────────────────────────────────────────
+  detect-changes:
+    runs-on: ubuntu-latest
+    outputs:
+      has_java: ${{ steps.filter.outputs.java }}
+      has_typescript: ${{ steps.filter.outputs.typescript }}
+      has_python: ${{ steps.filter.outputs.python }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            java:
+              - '**/*.java'
+            typescript:
+              - '**/*.ts'
+              - '**/*.tsx'
+              - '**/*.js'
+              - '**/*.jsx'
+            python:
+              - '**/*.py'
+
+  # ────────────────────────────────────────
+  # TypeScript / JavaScript — ESLint
+  # ────────────────────────────────────────
+  lint-typescript:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.has_typescript == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Run ESLint on changed files
+        run: |
+          CHANGED_FILES=$(git diff --name-only --diff-filter=ACMR origin/${{ github.base_ref }}...HEAD -- '*.ts' '*.tsx' '*.js' '*.jsx' || true)
+          if [ -n "$CHANGED_FILES" ]; then
+            echo "$CHANGED_FILES" | xargs npx eslint --config config/.eslintrc.json --format json --output-file eslint-report.json || true
+            echo "### TypeScript/JS Lint Results" >> $GITHUB_STEP_SUMMARY
+            npx eslint --config config/.eslintrc.json --format stylish $CHANGED_FILES >> $GITHUB_STEP_SUMMARY 2>&1 || true
+          else
+            echo "No TS/JS files changed."
+          fi
+      - name: Upload ESLint report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eslint-report
+          path: eslint-report.json
+          if-no-files-found: ignore
+
+  # ────────────────────────────────────────
+  # Python — Ruff
+  # ────────────────────────────────────────
+  lint-python:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.has_python == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Ruff
+        run: pip install ruff
+      - name: Run Ruff on changed files
+        run: |
+          CHANGED_FILES=$(git diff --name-only --diff-filter=ACMR origin/${{ github.base_ref }}...HEAD -- '*.py' || true)
+          if [ -n "$CHANGED_FILES" ]; then
+            echo "$CHANGED_FILES" | xargs ruff check --config config/ruff.toml --output-format json > ruff-report.json || true
+            echo "### Python Lint Results" >> $GITHUB_STEP_SUMMARY
+            echo "$CHANGED_FILES" | xargs ruff check --config config/ruff.toml >> $GITHUB_STEP_SUMMARY 2>&1 || true
+          else
+            echo "No Python files changed."
+          fi
+      - name: Upload Ruff report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ruff-report
+          path: ruff-report.json
+          if-no-files-found: ignore
+
+  # ────────────────────────────────────────
+  # Java — Checkstyle
+  # ────────────────────────────────────────
+  lint-java:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.has_java == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Run Checkstyle on changed files
+        uses: dbelyaev/action-checkstyle@v1.14.0
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          checkstyle_config: config/checkstyle.xml
+          reporter: github-pr-review
+          level: warning
+
+  # ────────────────────────────────────────
+  # Complexity & Code Smell Summary
+  # ────────────────────────────────────────
+  complexity-report:
+    needs: [detect-changes]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Compute diff stats
+        id: stats
+        run: |
+          echo "files_changed=$(git diff --stat origin/${{ github.base_ref }}...HEAD | tail -1)" >> "$GITHUB_OUTPUT"
+          echo "additions=$(git diff --numstat origin/${{ github.base_ref }}...HEAD | awk '{s+=$1} END {print s+0}')" >> "$GITHUB_OUTPUT"
+          echo "deletions=$(git diff --numstat origin/${{ github.base_ref }}...HEAD | awk '{s+=$2} END {print s+0}')" >> "$GITHUB_OUTPUT"
+          LARGE_FILES=$(git diff --numstat origin/${{ github.base_ref }}...HEAD | awk '$1 > 200 {print $3}')
+          echo "large_files<<EOF" >> "$GITHUB_OUTPUT"
+          echo "$LARGE_FILES" >> "$GITHUB_OUTPUT"
+          echo "EOF" >> "$GITHUB_OUTPUT"
+      - name: Post complexity summary
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const additions = '${{ steps.stats.outputs.additions }}';
+            const deletions = '${{ steps.stats.outputs.deletions }}';
+            const largeFiles = `${{ steps.stats.outputs.large_files }}`.trim();
+
+            let body = `## Refactoring Agent — PR Analysis\n\n`;
+            body += `| Metric | Value |\n|--------|-------|\n`;
+            body += `| Lines added | +${additions} |\n`;
+            body += `| Lines removed | -${deletions} |\n`;
+            body += `| Net change | ${parseInt(additions) - parseInt(deletions)} |\n\n`;
+
+            if (largeFiles) {
+              body += `### Large file changes (>200 lines added)\n`;
+              body += `Consider breaking these into smaller PRs:\n`;
+              largeFiles.split('\n').filter(Boolean).forEach(f => {
+                body += `- \`${f}\`\n`;
+              });
+              body += `\n`;
+            }
+
+            if (parseInt(additions) > 500) {
+              body += `> **Warning:** This PR adds ${additions} lines. Large PRs are harder to review and more likely to introduce bugs. Consider splitting into smaller, focused PRs.\n\n`;
+            }
+
+            body += `---\n*Posted by Refactoring Agent*`;
+
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+            });
+
+            const existing = comments.find(c =>
+              c.body?.includes('Refactoring Agent — PR Analysis')
+            );
+
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body,
+              });
+            }

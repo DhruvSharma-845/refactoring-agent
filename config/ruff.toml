@@ -1,0 +1,54 @@
+# Ruff configuration for Python refactoring agent
+# Docs: https://docs.astral.sh/ruff/configuration/
+
+target-version = "py311"
+line-length = 120
+
+[lint]
+select = [
+    "E",      # pycodestyle errors
+    "W",      # pycodestyle warnings
+    "F",      # pyflakes
+    "I",      # isort (import ordering)
+    "N",      # pep8-naming
+    "UP",     # pyupgrade (modernize syntax)
+    "B",      # flake8-bugbear (likely bugs)
+    "A",      # flake8-builtins (shadowing builtins)
+    "C4",     # flake8-comprehensions (simplify comprehensions)
+    "SIM",    # flake8-simplify (simplify code)
+    "TCH",    # flake8-type-checking (move imports to TYPE_CHECKING)
+    "RUF",    # ruff-specific rules
+    "PTH",    # flake8-use-pathlib (prefer pathlib over os.path)
+    "RET",    # flake8-return (simplify return statements)
+    "PIE",    # flake8-pie (misc. lints)
+    "PL",     # pylint subset
+    "PERF",   # perflint (performance anti-patterns)
+    "FURB",   # refurb (modernize code)
+    "C90",    # mccabe complexity
+]
+
+ignore = [
+    "E501",    # line length handled by formatter
+    "PLR0913", # too many arguments — handled case-by-case
+]
+
+[lint.mccabe]
+max-complexity = 10
+
+[lint.pylint]
+max-branches = 8
+max-returns = 4
+max-statements = 30
+
+[lint.isort]
+known-first-party = ["src"]
+force-single-line = false
+combine-as-imports = true
+
+[lint.per-file-ignores]
+"tests/**/*.py" = ["PLR2004", "S101", "PLR0913"]
+
+[format]
+quote-style = "double"
+indent-style = "space"
+docstring-code-format = true

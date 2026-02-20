@@ -1,0 +1,63 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Lint: ESLint Fix All",
+      "type": "shell",
+      "command": "npx eslint --fix --config config/.eslintrc.json 'src/**/*.{ts,tsx,js,jsx}'",
+      "group": "build",
+      "problemMatcher": ["$eslint-stylish"],
+      "presentation": { "reveal": "silent", "panel": "shared" }
+    },
+    {
+      "label": "Lint: Ruff Fix All (Python)",
+      "type": "shell",
+      "command": "ruff check --fix --config config/ruff.toml .",
+      "group": "build",
+      "problemMatcher": [],
+      "presentation": { "reveal": "silent", "panel": "shared" }
+    },
+    {
+      "label": "Lint: Checkstyle (Java)",
+      "type": "shell",
+      "command": "java -jar lib/checkstyle.jar -c config/checkstyle.xml src/",
+      "group": "build",
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "shared" }
+    },
+    {
+      "label": "Refactor: Detect Dead Code (TypeScript)",
+      "type": "shell",
+      "command": "npx ts-prune --project tsconfig.json",
+      "group": "test",
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated" }
+    },
+    {
+      "label": "Refactor: Detect Dead Code (Python)",
+      "type": "shell",
+      "command": "vulture . --min-confidence 80",
+      "group": "test",
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated" }
+    },
+    {
+      "label": "Refactor: Run Full Analysis",
+      "type": "shell",
+      "command": "bash scripts/analyze-code-smells.sh",
+      "group": "test",
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated" }
+    },
+    {
+      "label": "Refactor: Format All Files",
+      "dependsOn": [
+        "Lint: ESLint Fix All",
+        "Lint: Ruff Fix All (Python)"
+      ],
+      "dependsOrder": "parallel",
+      "group": "build",
+      "problemMatcher": []
+    }
+  ]
+}

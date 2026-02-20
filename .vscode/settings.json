@@ -1,0 +1,46 @@
+{
+  "editor.formatOnSave": true,
+  "editor.codeActionsOnSave": {
+    "source.fixAll": "explicit",
+    "source.organizeImports": "explicit"
+  },
+
+  // ESLint (TypeScript / JavaScript)
+  "eslint.enable": true,
+  "eslint.validate": ["javascript", "javascriptreact", "typescript", "typescriptreact"],
+  "eslint.options": {
+    "overrideConfigFile": "config/.eslintrc.json"
+  },
+
+  // Python — Ruff as linter + formatter
+  "python.analysis.typeCheckingMode": "basic",
+  "[python]": {
+    "editor.defaultFormatter": "charliermarsh.ruff",
+    "editor.formatOnSave": true,
+    "editor.codeActionsOnSave": {
+      "source.fixAll.ruff": "explicit",
+      "source.organizeImports.ruff": "explicit"
+    }
+  },
+  "ruff.configuration": "config/ruff.toml",
+
+  // Java — Checkstyle + formatter
+  "java.format.enabled": true,
+  "java.format.settings.url": "config/checkstyle.xml",
+  "java.checkstyle.configuration": "${workspaceFolder}/config/checkstyle.xml",
+  "java.checkstyle.version": "10.12.5",
+
+  // SonarLint (all languages)
+  "sonarlint.rules": {
+    "java:S1135": { "level": "on" },
+    "java:S1192": { "level": "on" },
+    "typescript:S1854": { "level": "on" },
+    "python:S1481": { "level": "on" }
+  },
+  "sonarlint.pathToCompileCommands": "",
+
+  // General editor hygiene
+  "files.trimTrailingWhitespace": true,
+  "files.insertFinalNewline": true,
+  "files.trimFinalNewlines": true
+}
